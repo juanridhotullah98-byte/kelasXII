@@ -377,8 +377,13 @@ function getOrCreateSubFolder(parentFolder, name) {
 }
 
 function uploadFileToDrive(base64Data, fileName, mimeType, kelas, judulProyek, nis, nama) {
+  let resolvedMime = String(mimeType || "").trim();
+  if (!resolvedMime) {
+    const m = String(base64Data || "").match(/^data:([^;]+);base64,/);
+    if (m && m[1]) resolvedMime = m[1].trim();
+  }
   const allowedMimes = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
-  if (!allowedMimes.includes(mimeType)) {
+  if (!allowedMimes.includes(resolvedMime)) {
     throw new Error("Jenis file tidak didukung. Gunakan JPG, PNG, WEBP, atau PDF.");
   }
 
@@ -402,7 +407,7 @@ function uploadFileToDrive(base64Data, fileName, mimeType, kelas, judulProyek, n
   const proyekFolder = getOrCreateSubFolder(kelasFolder, judulProyek || "Proyek");
   const siswaFolder = getOrCreateSubFolder(proyekFolder, (nis || "000") + " - " + (nama || "Siswa"));
 
-  const blob = Utilities.newBlob(bytes, mimeType, fileName || ("tugas_" + Date.now()));
+  const blob = Utilities.newBlob(bytes, resolvedMime, fileName || ("tugas_" + Date.now()));
   const file = siswaFolder.createFile(blob);
   file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
 

@@ -2696,7 +2696,7 @@
 
       persistLocalRecords();
 
-      if (isRemoteSyncActive()) {
+      if (isRemoteSyncActive() && !extra._skipCloud) {
         cloudBridge.setPublicDoc("students", docId, payload).catch((err) => {
           console.warn("Gagal sinkron profil siswa:", err);
           enqueueFailedSync("students", docId, payload, `Profil ${payload.nama}`);
@@ -3017,7 +3017,7 @@
       isTeacherLoggedIn = false;
       currentTab = "beranda";
 
-      upsertStudentProfile(studentIdentity.nama, studentIdentity.kelas, studentIdentity.avatarId, { id: docId, nis, lockedAtMs: nowMs });
+      upsertStudentProfile(studentIdentity.nama, studentIdentity.kelas, studentIdentity.avatarId, { id: docId, nis, lockedAtMs: nowMs, _skipCloud: true });
       persistLocalSession();
       persistLocalRecords();
       void saveAllToIndexedDB();
@@ -3429,7 +3429,7 @@
       closeModal();
       render();
 
-      if (isRemoteSyncActive()) {
+      if (isRemoteSyncActive() && !extra._skipCloud) {
         const targetLabel = cloudSyncMode === "sheets" ? "Google Sheets" : "beranda guru";
         cloudBridge.setPublicDoc("absensi", docId, record)
           .then(() => {
@@ -3649,7 +3649,7 @@
       clearSelectedTugasFile();
       render();
 
-      if (isRemoteSyncActive()) {
+      if (isRemoteSyncActive() && !extra._skipCloud) {
         const targetLabel = cloudSyncMode === "sheets" ? "Google Sheets" : "beranda guru";
         const uploadPayload = hasNewFile ? { ...payload, _forceUploadFile: true } : payload;
         cloudBridge.setPublicDoc("tugas", docId, uploadPayload)
@@ -3899,7 +3899,7 @@
       window.scrollTo({ top: 0, behavior: "smooth" });
       render();
 
-      if (isRemoteSyncActive()) {
+      if (isRemoteSyncActive() && !extra._skipCloud) {
         const targetLabel = cloudSyncMode === "sheets" ? "Google Sheets" : "beranda guru";
         cloudBridge.setPublicDoc("kuis", docId, record)
           .then(() => {
@@ -5337,7 +5337,7 @@
       closeModal();
       render();
 
-      if (isRemoteSyncActive()) {
+      if (isRemoteSyncActive() && !extra._skipCloud) {
         const targetLabel = cloudSyncMode === "sheets" ? "Google Sheets" : "server";
         cloudBridge.setPublicDoc("tugas", recordId, updatedRecord)
           .then(() => {
@@ -5506,7 +5506,7 @@
       persistLocalRecords();
       persistLocalSession();
       closeModal();
-      if (isRemoteSyncActive()) {
+      if (isRemoteSyncActive() && !extra._skipCloud) {
         cloudBridge.setPublicDoc("students", studentDocId, patch)
           .then(() => showToast(`Kunci HP ${studentName} berhasil direset.`, "success"))
           .catch(() => {
@@ -5672,7 +5672,7 @@
           kuisRecords = mergeRecordLists("kuis", kuisRecords, Array.isArray(parsed.kuisRecords) ? parsed.kuisRecords : []);
           persistLocalRecords();
           void saveAllToIndexedDB();
-          if (isRemoteSyncActive()) {
+          if (isRemoteSyncActive() && !extra._skipCloud) {
             initialCloudSyncDone = false;
             void syncUnsyncedLocalRecordsToCloud();
           }
@@ -5764,7 +5764,7 @@
 
       persistLocalRecords();
       void saveAllToIndexedDB();
-      if (isRemoteSyncActive()) {
+      if (isRemoteSyncActive() && !extra._skipCloud) {
         initialCloudSyncDone = false;
         void syncUnsyncedLocalRecordsToCloud();
       }
@@ -5794,7 +5794,7 @@
       }
       persistLocalRecords();
       void saveAllToIndexedDB();
-      if (isRemoteSyncActive()) {
+      if (isRemoteSyncActive() && !extra._skipCloud) {
         initialCloudSyncDone = false;
         void syncUnsyncedLocalRecordsToCloud();
       }

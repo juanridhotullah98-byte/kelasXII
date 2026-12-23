@@ -197,10 +197,11 @@
 
     /* =========================================================================
        0. URL GOOGLE SHEETS (GOOGLE APPS SCRIPT WEB APP)
-       Tempel URL Web App (/exec) dari Google Apps Script di bawah ini agar
-       SELURUH HP siswa otomatis tersambung ke 1 Google Sheet & Beranda Guru.
+       PENTING: Tempel URL Web App (/exec) dari Google Apps Script di bawah ini
+       SATU KALI sebelum website di-hosting agar SELURUH HP siswa dan guru
+       otomatis tersambung ke 1 database pusat Google Sheets & Google Drive.
        ========================================================================= */
-    const GOOGLE_SHEETS_WEB_APP_URL = "";
+    const GOOGLE_SHEETS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbyLK3xi-BF9bkETuvikMHk_ZVThkUbGlQ0-kzxAeFL_uEzFt5MD27yg3ikRGhB9JcA/exec";
     const SHEETS_POLL_INTERVAL_MS = 25000; // Segarkan otomatis tiap 25 detik saat tab aktif
     const STUDENT_PACKET_PREFIX = "MATHMOBILE_DATA_V1:";
 
@@ -210,7 +211,6 @@
     const TEACHER_INFO = {
       name: "Ulfatul Hasanah, S.Pd.",
       loginName: "Ulfatul Hasanah",
-      secretCode: "262005",
       subject: "Matematika — Peluang Kejadian Majemuk",
       schoolLabel: "SMA Kelas XII • Fase F • Kurikulum Merdeka"
     };
@@ -1358,44 +1358,45 @@
     }
 
     function resolveSheetsUrlFromUrlQuery() {
-      try {
-        const params = new URLSearchParams(window.location.search || "");
-        const candidate = (params.get("sheet") || params.get("api") || "").trim();
-        if (candidate && isValidSheetsUrl(candidate)) {
-          sheetsWebAppUrl = candidate;
-          try {
-            localStorage.setItem(STORAGE_SHEETS_URL_KEY, candidate);
-          } catch {
-            // Abaikan bila localStorage terbatas
-          }
-          // Bersihkan parameter URL agar tampilan alamat tetap rapi
-          params.delete("sheet");
-          params.delete("api");
-          const rest = params.toString();
-          const cleanUrl = `${window.location.pathname}${rest ? `?${rest}` : ""}${window.location.hash || ""}`;
-          try {
-            window.history.replaceState({}, document.title, cleanUrl);
-          } catch {
-            // Abaikan bila lingkungan preview membatasi replaceState
-          }
-          return true;
-        }
-      } catch {
-        // Abaikan
-      }
+      // Dinonaktifkan demi keamanan: parameter URL tidak boleh mengganti database pusat
       return false;
     }
 
+    function getOrCreateDeviceId() {
+      try {
+        let did = localStorage.getItem("mathmobile_device_id");
+        if (!did) {
+          did = "DEV-" + Math.random().toString(36).slice(2, 10).toUpperCase() + "-" + Date.now().toString(36).toUpperCase();
+          localStorage.setItem("mathmobile_device_id", did);
+        }
+        return did;
+      } catch {
+        return "DEV-TEMP-" + Date.now().toString(36).toUpperCase();
+      }
+    }
+
+    function getActiveAuthToken() {
+      try {
+        return localStorage.getItem("mathmobile_auth_token") || "";
+      } catch {
+        return "";
+      }
+    }
+
+    function setActiveAuthToken(token) {
+      try {
+        if (token) localStorage.setItem("mathmobile_auth_token", token);
+        else localStorage.removeItem("mathmobile_auth_token");
+      } catch {}
+    }
+
     function getTeacherAuthKey() {
-      return isTeacherLoggedIn ? (teacherActiveKey || TEACHER_INFO.secretCode) : "";
+      return isTeacherLoggedIn ? getActiveAuthToken() : "";
     }
 
     function getActiveSheetsUrl() {
       if (isValidSheetsUrl(GOOGLE_SHEETS_WEB_APP_URL)) {
         return GOOGLE_SHEETS_WEB_APP_URL.trim();
-      }
-      if (isValidSheetsUrl(sheetsWebAppUrl)) {
-        return sheetsWebAppUrl.trim();
       }
       return "";
     }
@@ -2126,35 +2127,12 @@
       return {
         mode: "sheets",
         url: webAppUrl,
-        async ping() {
-          const sep = this.url.includes("?") ? "&" : "?";
-          const res = await fetch(`${this.url}${sep}action=ping&t=${Date.now()}`, {
-            method: "GET",
-            redirect: "follow"
-          });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const data = await res.json();
-          if (!data || !data.ok) throw new Error(data?.error || "Respons Apps Script tidak valid.");
-          return data;
-        },
-        async setPublicDoc(colName, docId, payload, forceTeacherKey = false) {
-          const clean = sanitizeForCloud(payload);
-          // Jika file sudah terunggah ke Google Drive, jangan kirim ulang data base64 besar saat guru memberi nilai
-          if (colName === "tugas" && clean.fileUrl && !clean._forceUploadFile) {
-            clean.fileData = "";
-          }
-          delete clean._forceUploadFile;
+        async postAction(action, extraBody = {}) {
           const reqBody = {
-            action: "upsert",
-            colName,
-            docId,
-            payload: clean
+            action,
+            token: getActiveAuthToken(),
+            ...extraBody
           };
-          // Hanya Login Guru yang menyertakan teacherKey (untuk menilai proyek & reset kunci HP)
-          if (isTeacherLoggedIn || forceTeacherKey) {
-            reqBody.teacherKey = teacherActiveKey || TEACHER_INFO.secretCode;
-          }
-          // Gunakan text/plain agar browser tidak memicu preflight OPTIONS (CORS Google Apps Script)
           const res = await fetch(this.url, {
             method: "POST",
             redirect: "follow",
@@ -2167,36 +2145,74 @@
           try {
             json = JSON.parse(text);
           } catch {
-            throw new Error("Respons server Google Sheets bukan JSON. Pastikan akses Web App = Siapa saja.");
+            throw new Error("Respons server Google Sheets bukan JSON. Pastikan akses Web App = Anyone.");
           }
           if (!json || !json.ok) {
-            throw new Error(json?.error || "Gagal menulis data ke Google Sheets.");
+            throw new Error(json?.error || "Gagal memproses permintaan ke server.");
           }
           return json;
         },
-        async setPrivateState() {
-          return false; // State kunci HP siswa tersimpan permanen di perangkat + reset via tab Siswa di Sheets
-        },
-        async loadPrivateState() {
-          return null;
-        },
-        async refreshMine(nama) {
-          const cleanNama = String(nama || "").trim();
-          if (!cleanNama) return null;
+        async ping() {
           const sep = this.url.includes("?") ? "&" : "?";
-          const res = await fetch(`${this.url}${sep}action=getMine&nama=${encodeURIComponent(cleanNama)}&t=${Date.now()}`, {
+          const res = await fetch(`${this.url}${sep}action=ping&t=${Date.now()}`, {
             method: "GET",
             redirect: "follow"
           });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const text = await res.text();
-          let data = null;
-          try {
-            data = JSON.parse(text);
-          } catch {
-            throw new Error("Gagal membaca respons JSON dari Google Sheets.");
+          const data = await res.json();
+          if (!data || !data.ok) throw new Error(data?.error || "Respons Apps Script tidak valid.");
+          return data;
+        },
+        async registerStudent(payload) {
+          return this.postAction("registerStudent", {
+            ...payload,
+            deviceId: getOrCreateDeviceId()
+          });
+        },
+        async loginStudent(nis, pin) {
+          return this.postAction("loginStudent", {
+            nis,
+            pin,
+            deviceId: getOrCreateDeviceId()
+          });
+        },
+        async loginTeacher(username, password) {
+          return this.postAction("loginTeacher", { username, password });
+        },
+        async resetDevice(studentId) {
+          return this.postAction("resetDevice", { studentId });
+        },
+        async setPublicDoc(colName, docId, payload) {
+          const clean = sanitizeForCloud(payload);
+          if (colName === "tugas" && clean.fileUrl && !clean._forceUploadFile) {
+            clean.fileData = "";
           }
-          if (!data || !data.ok) throw new Error(data?.error || "Gagal memuat data siswa.");
+          delete clean._forceUploadFile;
+          const txId = clean.txId || (`TX-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+
+          if (colName === "absensi") {
+            return this.postAction("submitAbsensi", { ...clean, id: docId, txId });
+          }
+          if (colName === "tugas") {
+            if (isTeacherLoggedIn && (clean.nilai !== undefined || clean.komentar !== undefined)) {
+              return this.postAction("updateNilai", { id: docId, nilai: clean.nilai, komentar: clean.komentar });
+            }
+            return this.postAction("submitTugas", { ...clean, id: docId, txId });
+          }
+          if (colName === "kuis") {
+            return this.postAction("submitKuis", { ...clean, id: docId, txId });
+          }
+          return this.postAction("upsert", { colName, docId, payload: { ...clean, txId } });
+        },
+        async setPrivateState() {
+          return false;
+        },
+        async loadPrivateState() {
+          return null;
+        },
+        async refreshMine() {
+          if (!getActiveAuthToken()) return null;
+          const data = await this.postAction("getMine", {});
           return {
             students: Array.isArray(data.students) ? data.students : [],
             absensi: Array.isArray(data.absensi) ? data.absensi : [],
@@ -2205,28 +2221,14 @@
           };
         },
         async refreshAllPublicCollections() {
-          // Keamanan: HP siswa HANYA menarik datanya sendiri; seluruh rekap HANYA untuk Login Guru
           if (!isTeacherLoggedIn) {
-            if (isStudentLoggedIn && studentIdentity.nama) {
-              return this.refreshMine(studentIdentity.nama);
+            if (isStudentLoggedIn) {
+              return this.refreshMine();
             }
             return null;
           }
-          const sep = this.url.includes("?") ? "&" : "?";
-          const keyParam = encodeURIComponent(getTeacherAuthKey());
-          const res = await fetch(`${this.url}${sep}action=getAll&teacherKey=${keyParam}&t=${Date.now()}`, {
-            method: "GET",
-            redirect: "follow"
-          });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const text = await res.text();
-          let data = null;
-          try {
-            data = JSON.parse(text);
-          } catch {
-            throw new Error("Gagal membaca respons JSON dari Google Sheets.");
-          }
-          if (!data || !data.ok) throw new Error(data?.error || "Gagal memuat data Google Sheets.");
+          if (!getActiveAuthToken()) return null;
+          const data = await this.postAction("getAll", {});
           return {
             students: Array.isArray(data.students) ? data.students : [],
             absensi: Array.isArray(data.absensi) ? data.absensi : [],
@@ -2830,19 +2832,95 @@
       }
     };
 
-    window.handleStudentLoginSubmit = function(event) {
+    let studentAuthMode = "register"; // "register" | "login"
+
+    window.setStudentAuthMode = function(mode) {
+      studentAuthMode = mode === "login" ? "login" : "register";
+      render();
+    };
+
+    window.handleStudentLoginSubmit = async function(event) {
       event.preventDefault();
       if (lockedDeviceStudent) {
         window.quickLoginLockedStudent();
         return;
       }
+
+      if (studentAuthMode === "login") {
+        const nisEl = document.getElementById("login-student-nis-existing");
+        const pinEl = document.getElementById("login-student-pin-existing");
+        const nis = (nisEl?.value || "").trim();
+        const pin = (pinEl?.value || "").trim();
+        if (!nis || !pin) {
+          showToast("Masukkan NIS dan PIN Anda.", "error");
+          return;
+        }
+        if (!cloudBridge || cloudSyncMode !== "sheets") {
+          showToast("Koneksi ke server pusat belum dikonfigurasi.", "error");
+          return;
+        }
+        try {
+          showToast("Memeriksa akun ke server...", "info");
+          const res = await cloudBridge.loginStudent(nis, pin);
+          setActiveAuthToken(res.token);
+          const st = res.student;
+          lockedDeviceStudent = {
+            docId: st.id,
+            nis: st.nis,
+            nama: st.nama,
+            kelas: st.kelas,
+            avatarId: st.avatarId || "akira",
+            lockedAt: formatNowWIB(),
+            lockedAtMs: Date.now()
+          };
+          studentIdentity = {
+            id: st.id,
+            nis: st.nis,
+            nama: st.nama,
+            kelas: st.kelas,
+            avatarId: st.avatarId || "akira"
+          };
+          isStudentLoggedIn = true;
+          isTeacherLoggedIn = false;
+          currentTab = "beranda";
+          if (res.data) {
+            applyCollectionSnapshot("students", res.data.students || []);
+            applyCollectionSnapshot("absensi", res.data.absensi || []);
+            applyCollectionSnapshot("tugas", res.data.tugas || []);
+            applyCollectionSnapshot("kuis", res.data.kuis || []);
+          }
+          persistLocalSession();
+          persistLocalRecords();
+          void saveAllToIndexedDB();
+          showToast(`Selamat datang kembali, ${st.nama}! Data berhasil disinkronkan.`, "success");
+          render();
+        } catch (err) {
+          showToast(err?.message || "Gagal login. Periksa NIS dan PIN Anda.", "error");
+        }
+        return;
+      }
+
       const namaEl = document.getElementById("login-student-name");
+      const nisEl = document.getElementById("login-student-nis");
       const kelasEl = document.getElementById("login-student-class");
+      const pinEl = document.getElementById("login-student-pin");
       const nama = (namaEl?.value || "").trim().replace(/\s+/g, " ");
+      const nis = (nisEl?.value || "").trim();
       const kelas = (kelasEl?.value || "XII / F").trim();
+      const pin = (pinEl?.value || "").trim();
       if (nama.length < 3) {
         showToast("Masukkan nama lengkap minimal 3 karakter.", "error");
         if (namaEl) namaEl.focus();
+        return;
+      }
+      if (nis.length < 3) {
+        showToast("Masukkan NIS / identitas unik minimal 3 karakter.", "error");
+        if (nisEl) nisEl.focus();
+        return;
+      }
+      if (pin.length < 4) {
+        showToast("Buat PIN minimal 4 karakter untuk keamanan akun.", "error");
+        if (pinEl) pinEl.focus();
         return;
       }
 
@@ -2851,82 +2929,81 @@
         <div class="space-y-4 text-center">
           <div class="w-12 h-12 mx-auto rounded-2xl bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-300 flex items-center justify-center text-xl">🔒</div>
           <div class="space-y-1">
-            <h3 class="text-base font-extrabold text-slate-900 dark:text-white">Konfirmasi Identitas Akun</h3>
+            <h3 class="text-base font-extrabold text-slate-900 dark:text-white">Konfirmasi Pendaftaran Akun</h3>
             <p class="text-xs text-slate-500 dark:text-slate-400">1 HP hanya dapat dikunci untuk <strong>1 akun siswa</strong> secara permanen.</p>
           </div>
           <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex items-center gap-3 text-left">
             ${renderAvatarSvg(av.id, "w-14 h-14")}
             <div class="min-w-0">
               <p class="text-sm font-extrabold text-slate-900 dark:text-white truncate">${escapeHtml(nama)}</p>
+              <p class="text-xs font-bold text-slate-600 dark:text-slate-300">NIS: ${escapeHtml(nis)}</p>
               <p class="text-xs font-semibold text-blue-600 dark:text-blue-400">Kelas ${escapeHtml(kelas)}</p>
-              <p class="text-[11px] text-slate-500 dark:text-slate-400">Avatar: ${escapeHtml(av.name)}</p>
             </div>
           </div>
           <p class="text-[11px] text-rose-600 dark:text-rose-400 font-semibold leading-relaxed">
-            Pastikan ejaan nama dan kelas sudah benar. Jika salah ketik nanti, hanya guru yang dapat mereset kunci HP ini.
+            Ingat NIS dan PIN Anda untuk login jika suatu saat berganti HP.
           </p>
           <div class="grid grid-cols-2 gap-2.5 pt-1">
             <button type="button" onclick="closeModal()" class="py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-white text-xs font-extrabold transition">Periksa Lagi</button>
-            <button type="button" data-confirm-nama="${escapeHtml(nama)}" data-confirm-kelas="${escapeHtml(kelas)}" data-confirm-avatar="${escapeHtml(av.id)}" onclick="confirmLockStudentDevice(this)" class="py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-md transition">Ya, Kunci &amp; Masuk</button>
+            <button type="button" data-confirm-nama="${escapeHtml(nama)}" data-confirm-nis="${escapeHtml(nis)}" data-confirm-kelas="${escapeHtml(kelas)}" data-confirm-pin="${escapeHtml(pin)}" data-confirm-avatar="${escapeHtml(av.id)}" onclick="confirmLockStudentDevice(this)" class="py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-md transition">Ya, Daftar &amp; Masuk</button>
           </div>
         </div>
       `);
     };
 
-    window.confirmLockStudentDevice = function(btn) {
+    window.confirmLockStudentDevice = async function(btn) {
       const nama = btn.getAttribute("data-confirm-nama") || "";
+      const nis = btn.getAttribute("data-confirm-nis") || "";
       const kelas = btn.getAttribute("data-confirm-kelas") || "XII / F";
+      const pin = btn.getAttribute("data-confirm-pin") || "";
       const avatarId = btn.getAttribute("data-confirm-avatar") || "akira";
-      const docId = makeStudentDocId(nama);
-      const existingProfile = studentProfiles.find(s => s.id === docId);
-      // Cegah reset palsu bila jam HP siswa sedikit lebih lambat dari jam perangkat guru
-      const nowMs = Math.max(Date.now(), Number(existingProfile?.deviceResetAtMs || 0) + 1);
+      let docId = "STU-" + nis.replace(/[^a-zA-Z0-9_-]/g, "");
 
+      if (cloudBridge && cloudSyncMode === "sheets") {
+        try {
+          const res = await cloudBridge.registerStudent({ nama, nis, kelas, pin, avatarId });
+          setActiveAuthToken(res.token);
+          if (res.student && res.student.id) docId = res.student.id;
+        } catch (err) {
+          showToast(err?.message || "Gagal mendaftarkan akun ke server.", "error");
+          return;
+        }
+      }
+
+      const nowMs = Date.now();
       lockedDeviceStudent = {
         docId,
-        nama: existingProfile?.nama || nama,
-        kelas: kelas || existingProfile?.kelas || "XII / F",
-        avatarId: avatarId || existingProfile?.avatarId || "akira",
+        nis,
+        nama,
+        kelas,
+        avatarId,
         lockedAt: formatNowWIB(),
         lockedAtMs: nowMs
       };
       studentIdentity = {
-        nama: lockedDeviceStudent.nama,
-        kelas: lockedDeviceStudent.kelas,
-        avatarId: lockedDeviceStudent.avatarId
+        id: docId,
+        nis,
+        nama,
+        kelas,
+        avatarId
       };
       loginSelectedAvatarId = studentIdentity.avatarId;
       isStudentLoggedIn = true;
       isTeacherLoggedIn = false;
       currentTab = "beranda";
 
-      upsertStudentProfile(studentIdentity.nama, studentIdentity.kelas, studentIdentity.avatarId, { lockedAtMs: nowMs });
+      upsertStudentProfile(studentIdentity.nama, studentIdentity.kelas, studentIdentity.avatarId, { id: docId, nis, lockedAtMs: nowMs });
       persistLocalSession();
       persistLocalRecords();
       void saveAllToIndexedDB();
       saveDevicePrivateState();
       closeModal();
 
-      const doneQuiz = getStudentQuizSubmission(studentIdentity.nama);
-      if (doneQuiz) {
-        quizState.status = "submitted";
-        quizState.lastResult = doneQuiz;
-      } else {
-        quizState.status = "intro";
-        quizState.lastResult = null;
-      }
-
       if (isRemoteUiMode()) {
         void window.manualRefreshCloudData(true);
       }
 
-      const prevAbs = getStudentAbsensiCount(studentIdentity.nama);
-      const prevPr = getStudentTugasCompletedCount(studentIdentity.nama);
-      if (prevAbs > 0 || prevPr > 0 || doneQuiz) {
-        showToast(`Selamat datang kembali, ${studentIdentity.nama}! Progres utuh: Presensi ${prevAbs}/3, Proyek ${prevPr}/3${doneQuiz ? `, Kuis ${doneQuiz.skor}` : ""}.`, "success");
-      } else {
-        showToast(`Selamat datang, ${studentIdentity.nama}! Akun & progresmu tersimpan otomatis.`, "success");
-      }
+      showToast(`Selamat datang, ${studentIdentity.nama}! Akun & progresmu tersimpan otomatis.`, "success");
       render();
     };
 
@@ -2994,31 +3071,37 @@
       render();
     };
 
-    window.handleTeacherLogin = function(event) {
+    window.handleTeacherLogin = async function(event) {
       event.preventDefault();
       const userEl = document.getElementById("login-teacher-user");
       const passEl = document.getElementById("login-teacher-pass");
-      const enteredName = normalizeText(userEl?.value || "");
+      const enteredName = (userEl?.value || "").trim();
       const enteredCode = String(passEl?.value || "").trim();
 
-      if (enteredName === normalizeText(TEACHER_INFO.loginName) && enteredCode === TEACHER_INFO.secretCode) {
+      if (!cloudBridge || cloudSyncMode !== "sheets") {
+        showToast("URL Google Apps Script belum diisi di GOOGLE_SHEETS_WEB_APP_URL.", "error");
+        return;
+      }
+
+      try {
+        showToast("Memverifikasi akun guru...", "info");
+        const res = await cloudBridge.loginTeacher(enteredName, enteredCode);
+        setActiveAuthToken(res.token);
         if (quizState.timerId) {
           clearInterval(quizState.timerId);
           quizState.timerId = null;
         }
-        teacherActiveKey = enteredCode;
+        teacherActiveKey = res.token;
         isTeacherLoggedIn = true;
         isStudentLoggedIn = false;
         currentTab = "guru";
         teacherSubTab = "nilai";
         persistLocalSession();
-        if (isRemoteUiMode()) {
-          void window.manualRefreshCloudData(true);
-        }
+        void window.manualRefreshCloudData(true);
         showToast("Berhasil masuk ke Beranda Guru (Rekap Seluruh Siswa)!", "success");
         render();
-      } else {
-        showToast("Nama atau kata sandi guru tidak sesuai.", "error");
+      } catch (err) {
+        showToast(err?.message || "Nama atau kata sandi guru tidak sesuai.", "error");
         if (passEl) passEl.value = "";
       }
     };
@@ -3165,12 +3248,9 @@
     }
 
     function buildStudentInviteLink() {
-      const url = getActiveSheetsUrl();
-      if (!url) return "";
       try {
         if (window.location.protocol !== "http:" && window.location.protocol !== "https:") return "";
-        const base = `${window.location.origin}${window.location.pathname}`;
-        return `${base}?sheet=${encodeURIComponent(url)}`;
+        return `${window.location.origin}${window.location.pathname}`;
       } catch {
         return "";
       }
@@ -3854,49 +3934,82 @@
           </div>
         `
         : `
-          <form onsubmit="handleStudentLoginSubmit(event)" class="space-y-4">
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <div class="sm:col-span-2">
-                <label class="block text-[11px] font-extrabold text-slate-700 dark:text-slate-300 mb-1">Nama Lengkap Siswa</label>
-                <input id="login-student-name" type="text" required minlength="3" maxlength="60" placeholder="Contoh: Ahmad Pratama" class="w-full px-3.5 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white font-semibold focus:ring-2 focus:ring-blue-500 outline-none" />
-              </div>
-              <div>
-                <label class="block text-[11px] font-extrabold text-slate-700 dark:text-slate-300 mb-1">Kelas</label>
-                <select id="login-student-class" class="w-full px-3 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white font-semibold focus:ring-2 focus:ring-blue-500 outline-none">
-                  ${KELAS_OPTIONS.map(k => `<option value="${k}" ${k === "XII / F" ? "selected" : ""}>${k}</option>`).join("")}
-                </select>
-              </div>
+          <div class="space-y-4">
+            <div class="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              <button type="button" onclick="setStudentAuthMode('register')" class="py-2 rounded-xl text-xs font-extrabold transition ${studentAuthMode === "register" ? "bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-sm" : "text-slate-500 dark:text-slate-400"}">Daftar Akun Baru</button>
+              <button type="button" onclick="setStudentAuthMode('login')" class="py-2 rounded-xl text-xs font-extrabold transition ${studentAuthMode === "login" ? "bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-sm" : "text-slate-500 dark:text-slate-400"}">Login Akun Lama</button>
             </div>
 
-            <div class="space-y-2">
-              <div class="flex items-center justify-between gap-2">
-                <label class="text-[11px] font-extrabold text-slate-700 dark:text-slate-300">Pilih Foto Profil Anime</label>
-                <div id="login-selected-avatar-preview" class="flex items-center gap-2">
-                  ${renderAvatarSvg(avPreview.id, "w-7 h-7")}
-                  <span class="text-[11px] font-bold text-blue-600 dark:text-blue-400">${escapeHtml(avPreview.name)}</span>
+            ${studentAuthMode === "login" ? `
+              <form onsubmit="handleStudentLoginSubmit(event)" class="space-y-3.5">
+                <div>
+                  <label class="block text-[11px] font-extrabold text-slate-700 dark:text-slate-300 mb-1">NIS / Identitas Unik Siswa</label>
+                  <input id="login-student-nis-existing" type="text" required minlength="3" maxlength="30" placeholder="Masukkan NIS Anda..." class="w-full px-3.5 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white font-semibold focus:ring-2 focus:ring-blue-500 outline-none" />
                 </div>
-              </div>
-              <div id="login-avatar-grid" class="grid grid-cols-4 gap-2">
-                ${ANIME_AVATARS.map(av => {
-                  const active = av.id === loginSelectedAvatarId;
-                  return `
-                    <button type="button" data-avatar-id="${av.id}" onclick="selectLoginAvatar('${av.id}')" class="p-1.5 rounded-2xl ${active ? "border-2 border-blue-600 bg-blue-50 dark:bg-blue-900/30 ring-2 ring-blue-500/30" : "border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 hover:border-blue-400"} flex flex-col items-center gap-1 transition">
-                      ${renderAvatarSvg(av.id, "w-11 h-11 sm:w-12 sm:h-12")}
-                      <span class="text-[10px] font-extrabold text-slate-700 dark:text-slate-200">${escapeHtml(av.name)}</span>
-                    </button>
-                  `;
-                }).join("")}
-              </div>
-            </div>
+                <div>
+                  <label class="block text-[11px] font-extrabold text-slate-700 dark:text-slate-300 mb-1">PIN / Password Akun</label>
+                  <input id="login-student-pin-existing" type="password" required minlength="4" maxlength="30" placeholder="Masukkan PIN Anda..." class="w-full px-3.5 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white font-semibold focus:ring-2 focus:ring-blue-500 outline-none" />
+                </div>
+                <button type="submit" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-sm font-extrabold shadow-glow transition">
+                  Masuk &amp; Pulihkan Data →
+                </button>
+              </form>
+            ` : `
+              <form onsubmit="handleStudentLoginSubmit(event)" class="space-y-3.5">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label class="block text-[11px] font-extrabold text-slate-700 dark:text-slate-300 mb-1">Nama Lengkap Siswa</label>
+                    <input id="login-student-name" type="text" required minlength="3" maxlength="60" placeholder="Contoh: Ahmad Pratama" class="w-full px-3.5 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white font-semibold focus:ring-2 focus:ring-blue-500 outline-none" />
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-extrabold text-slate-700 dark:text-slate-300 mb-1">NIS / Identitas Unik</label>
+                    <input id="login-student-nis" type="text" required minlength="3" maxlength="30" placeholder="Contoh: 2024001" class="w-full px-3.5 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white font-semibold focus:ring-2 focus:ring-blue-500 outline-none" />
+                  </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label class="block text-[11px] font-extrabold text-slate-700 dark:text-slate-300 mb-1">Kelas</label>
+                    <select id="login-student-class" class="w-full px-3 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white font-semibold focus:ring-2 focus:ring-blue-500 outline-none">
+                      ${KELAS_OPTIONS.map(k => `<option value="${k}" ${k === "XII / F" ? "selected" : ""}>${k}</option>`).join("")}
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-extrabold text-slate-700 dark:text-slate-300 mb-1">Buat PIN (min. 4 karakter)</label>
+                    <input id="login-student-pin" type="password" required minlength="4" maxlength="30" placeholder="Contoh: 1234" class="w-full px-3.5 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white font-semibold focus:ring-2 focus:ring-blue-500 outline-none" />
+                  </div>
+                </div>
 
-            <div class="p-3 rounded-2xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 text-[11px] text-amber-800 dark:text-amber-200 leading-relaxed">
-              🔒 <strong>Privasi 1 HP = 1 Siswa:</strong> Setelah masuk, HP ini terkunci untuk satu nama siswa agar progres Pertemuan 1–3, proyek, dan kuis tetap aman.
-            </div>
+                <div class="space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <label class="text-[11px] font-extrabold text-slate-700 dark:text-slate-300">Pilih Foto Profil Anime</label>
+                    <div id="login-selected-avatar-preview" class="flex items-center gap-2">
+                      ${renderAvatarSvg(avPreview.id, "w-7 h-7")}
+                      <span class="text-[11px] font-bold text-blue-600 dark:text-blue-400">${escapeHtml(avPreview.name)}</span>
+                    </div>
+                  </div>
+                  <div id="login-avatar-grid" class="grid grid-cols-4 gap-2">
+                    ${ANIME_AVATARS.map(av => {
+                      const active = av.id === loginSelectedAvatarId;
+                      return `
+                        <button type="button" data-avatar-id="${av.id}" onclick="selectLoginAvatar('${av.id}')" class="p-1.5 rounded-2xl ${active ? "border-2 border-blue-600 bg-blue-50 dark:bg-blue-900/30 ring-2 ring-blue-500/30" : "border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 hover:border-blue-400"} flex flex-col items-center gap-1 transition">
+                          ${renderAvatarSvg(av.id, "w-11 h-11 sm:w-12 sm:h-12")}
+                          <span class="text-[10px] font-extrabold text-slate-700 dark:text-slate-200">${escapeHtml(av.name)}</span>
+                        </button>
+                      `;
+                    }).join("")}
+                  </div>
+                </div>
 
-            <button type="submit" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-sm font-extrabold shadow-glow transition">
-              Masuk ke MathMobile
-            </button>
-          </form>
+                <div class="p-3 rounded-2xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 text-[11px] text-amber-800 dark:text-amber-200 leading-relaxed">
+                  🔒 <strong>Privasi 1 HP = 1 Siswa:</strong> Setelah mendaftar, HP ini terkunci untuk satu akun siswa. Gunakan NIS &amp; PIN jika ingin login ulang di perangkat baru.
+                </div>
+
+                <button type="submit" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-sm font-extrabold shadow-glow transition">
+                  Daftar &amp; Masuk ke MathMobile
+                </button>
+              </form>
+            `}
+          </div>
         `;
 
       const guruCardContent = `

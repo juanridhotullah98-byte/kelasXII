@@ -2606,6 +2606,14 @@
       safeRealtimeRender();
     };
 
+    window.clearFailedSyncQueue = function() {
+      failedSyncQueue = [];
+      persistSyncQueue();
+      void saveAllToIndexedDB();
+      showToast("Antrean data lokal berhasil dihapus.", "info");
+      safeRealtimeRender();
+    };
+
     function renderFailedSyncBannerHtml() {
       if (!failedSyncQueue.length) return "";
       return `
@@ -2614,9 +2622,14 @@
             <p class="font-extrabold">⚠ ${failedSyncQueue.length} data tersimpan lokal &amp; menunggu dikirim ke server</p>
             <p class="text-[11px] opacity-90">${escapeHtml(failedSyncQueue.map(i => i.label).join(", "))}</p>
           </div>
-          <button type="button" onclick="retryFailedSyncs()" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shrink-0">
-            Kirim Ulang
-          </button>
+          <div class="flex items-center gap-2 shrink-0">
+            <button type="button" onclick="retryFailedSyncs()" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold">
+              Kirim Ulang
+            </button>
+            <button type="button" onclick="clearFailedSyncQueue()" class="px-3.5 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-extrabold">
+              Hapus Antrean
+            </button>
+          </div>
         </div>
       `;
     }

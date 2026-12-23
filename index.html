@@ -2646,6 +2646,7 @@
       `;
     }
 
+    let _lastCloudSignature = "";
     window.manualRefreshCloudData = async function(silent = false) {
       if (!isRemoteSyncActive()) {
         if (!silent) showToast("Belum terhubung ke Google Sheets. Klik tombol Google Sheets di Panel Guru untuk menghubungkan.", "info");
@@ -2657,6 +2658,16 @@
       try {
         const snapshot = await cloudBridge.refreshAllPublicCollections();
         if (snapshot) {
+          const nextSig = JSON.stringify({
+            s: snapshot.students || [],
+            a: snapshot.absensi || [],
+            t: snapshot.tugas || [],
+            k: snapshot.kuis || []
+          });
+          if (silent && nextSig === _lastCloudSignature) {
+            return;
+          }
+          _lastCloudSignature = nextSig;
           applyCollectionSnapshot("students", snapshot.students || []);
           applyCollectionSnapshot("absensi", snapshot.absensi || []);
           applyCollectionSnapshot("tugas", snapshot.tugas || []);

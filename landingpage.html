@@ -241,182 +241,99 @@
   </div>
 
   <!-- Modul Cloud Database Real-Time (Firebase v11.6.1) -->
-  <script type="module">
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-    import { getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-
+  <!-- =========================================================
+       KONEKSI GOOGLE SHEETS APPS SCRIPT (Pengganti Firebase)
+       ========================================================= -->
+  <script>
     /**
-     * KONFIGURASI DEPLOY NETLIFY:
-     * Saat berjalan di lingkungan Preview, aplikasi otomatis memakai konfigurasi bawaan.
-     * Saat di-upload ke Netlify, ganti nilai null di bawah dengan objek firebaseConfig
-     * dari proyek Firebase gratis Anda (aktifkan Authentication Anonymous & Firestore).
+     * KONFIGURASI GOOGLE SHEETS WEB APP:
+     * Tempel URL Web App (/exec) dari Google Apps Script Anda di bawah ini,
+     * atau kirim melalui parameter URL ?gs=https://script.google.com/.../exec
      */
-    const CUSTOM_FIREBASE_CONFIG = {
-      // Ganti semua nilai di bawah dengan firebaseConfig dari Firebase Console Anda
-      apiKey: "ISI_API_KEY_FIREBASE",
-      authDomain: "ISI_PROJECT_ID.firebaseapp.com",
-      projectId: "ISI_PROJECT_ID",
-      storageBucket: "ISI_PROJECT_ID.firebasestorage.app",
-      messagingSenderId: "ISI_MESSAGING_SENDER_ID",
-      appId: "ISI_APP_ID"
-    };
+    const GOOGLE_SHEETS_WEB_APP_URL = "";
 
-    function resolveFirebaseConfig() {
+    function resolveSheetsUrl() {
       try {
-        if (typeof __firebase_config !== "undefined" && __firebase_config) {
-          return JSON.parse(__firebase_config);
+        const params = new URLSearchParams(window.location.search);
+        const fromQuery = params.get("gs");
+        if (fromQuery && fromQuery.startsWith("https://")) {
+          localStorage.setItem("mathmobile_gs_url", fromQuery);
+          return fromQuery;
         }
-      } catch (err) {
-        console.error("Gagal membaca konfigurasi environment:", err);
+        const saved = localStorage.getItem("mathmobile_gs_url");
+        if (saved && saved.startsWith("https://")) return saved;
+      } catch (e) {}
+      if (GOOGLE_SHEETS_WEB_APP_URL && GOOGLE_SHEETS_WEB_APP_URL.startsWith("https://")) {
+        return GOOGLE_SHEETS_WEB_APP_URL;
       }
-      if (
-        CUSTOM_FIREBASE_CONFIG &&
-        CUSTOM_FIREBASE_CONFIG.projectId &&
-        !CUSTOM_FIREBASE_CONFIG.projectId.startsWith("ISI_")
-      ) {
-        return CUSTOM_FIREBASE_CONFIG;
-      }
-      return null;
+      return "";
     }
 
-    const appId = typeof __app_id !== "undefined" && __app_id ? __app_id : "mathmobile-peluang-xii";
-
-    // Bridge global agar script utama (non-module) dapat memakai Firestore tanpa ReferenceError
     window.__cloudBridge = {
       ready: false,
-      mode: "connecting", // 'cloud' | 'local' | 'connecting'
-      appId,
-      db: null,
-      auth: null,
-      user: null,
-      unsubscribes: [],
+      mode: "local",
+      appId: "mathmobile-peluang-xii",
+      user: { uid: "sheets-local" },
+      _onStatus: null,
+      _onPublicUpdate: null,
 
       async init(callbacks) {
-        const cfg = resolveFirebaseConfig();
-        if (!cfg) {
+        this._onStatus = callbacks && callbacks.onStatus;
+        this._onPublicUpdate = callbacks && callbacks.onPublicUpdate;
+        const url = resolveSheetsUrl();
+        if (!url) {
           this.mode = "local";
           this.ready = true;
-          if (callbacks && callbacks.onReady) callbacks.onReady({ mode: "local", userState: null });
+          if (this._onStatus) this._onStatus("local", "Mode Lokal (Isi GOOGLE_SHEETS_WEB_APP_URL)");
           return;
         }
-
         try {
-          const app = initializeApp(cfg);
-          this.db = getFirestore(app);
-          this.auth = getAuth(app);
-
-          // RULE 3: Autentikasi wajib selesai sebelum operasi Firestore apa pun
-          if (typeof __initial_auth_token !== "undefined" && __initial_auth_token) {
-            const cred = await signInWithCustomToken(this.auth, __initial_auth_token);
-            this.user = cred.user;
-          } else {
-            const cred = await signInAnonymously(this.auth);
-            this.user = cred.user;
+          const res = await fetch(url + "?action=all");
+          const json = await res.json();
+          if (json && json.ok && json.data) {
+            this.mode = "cloud";
+            this.ready = true;
+            if (this._onStatus) this._onStatus("cloud", "Online • Google Sheets");
+            if (this._onPublicUpdate) {
+              ["students", "absensi", "tugas", "kuis"].forEach((col) => {
+                this._onPublicUpdate(col, json.data[col] || {});
+              });
+            }
+            return;
           }
-
-          if (!this.user) {
-            throw new Error("Autentikasi gagal mengembalikan pengguna.");
-          }
-
-          this.mode = "cloud";
-          this.ready = true;
-
-          // Ambil state privat perangkat dari /artifacts/{appId}/users/{userId}/profile/state
-          let userState = null;
-          try {
-            const stateRef = doc(this.db, "artifacts", this.appId, "users", this.user.uid, "profile", "state");
-            const snap = await getDoc(stateRef);
-            if (snap.exists()) userState = snap.data();
-          } catch (readErr) {
-            console.error("Gagal memuat state perangkat:", readErr);
-          }
-
-          if (callbacks && callbacks.onReady) callbacks.onReady({ mode: "cloud", userState });
-
-          // Pantau 4 koleksi publik secara real-time (RULE 1 & RULE 2: tanpa orderBy/where/limit, wajib error callback)
-          const watchPublicCollection = (colName) => {
-            if (!this.user) return;
-            const colRef = collection(this.db, "artifacts", this.appId, "public", "data", colName);
-            const unsub = onSnapshot(
-              colRef,
-              (snapshot) => {
-                const docs = [];
-                snapshot.forEach(d => docs.push({ id: d.id, ...d.data() }));
-                if (callbacks && callbacks.onCollection) callbacks.onCollection(colName, docs);
-              },
-              (err) => {
-                console.error(`Gagal sinkronisasi ${colName}:`, err);
-                if (callbacks && callbacks.onError) callbacks.onError(colName, err);
-              }
-            );
-            this.unsubscribes.push(unsub);
-          };
-
-          watchPublicCollection("students");
-          watchPublicCollection("absensi");
-          watchPublicCollection("tugas");
-          watchPublicCollection("kuis");
         } catch (err) {
-          console.error("Inisialisasi database cloud gagal:", err);
-          this.mode = "local";
-          this.ready = true;
-          if (callbacks && callbacks.onReady) callbacks.onReady({ mode: "local", userState: null, error: err });
+          console.error("Gagal terhubung ke Google Sheets:", err);
         }
+        this.mode = "local";
+        this.ready = true;
+        if (this._onStatus) this._onStatus("local", "Mode Lokal (Koneksi Sheets gagal)");
       },
 
-      async saveUserState(stateObj) {
-        if (this.mode !== "cloud" || !this.db || !this.user) return false;
-        try {
-          const ref = doc(this.db, "artifacts", this.appId, "users", this.user.uid, "profile", "state");
-          await setDoc(ref, { ...stateObj, updatedAtMs: Date.now() }, { merge: true });
-          return true;
-        } catch (err) {
-          console.error("Gagal menyimpan state perangkat:", err);
-          return false;
-        }
+      async saveUserState() {
+        // State pribadi siswa tetap tersimpan di localStorage; data publik dikirim via setPublicDoc
+        return true;
       },
 
       async setPublicDoc(colName, docId, payload) {
-        if (this.mode !== "cloud" || !this.db || !this.user) return false;
-        try {
-          const ref = doc(this.db, "artifacts", this.appId, "public", "data", colName, docId);
-          await setDoc(ref, payload, { merge: true });
-          return true;
-        } catch (err) {
-          console.error(`Gagal menyimpan ${colName}/${docId}:`, err);
-          throw err;
-        }
-      },
-
-      async updatePublicDoc(colName, docId, partial) {
-        if (this.mode !== "cloud" || !this.db || !this.user) return false;
-        try {
-          const ref = doc(this.db, "artifacts", this.appId, "public", "data", colName, docId);
-          await updateDoc(ref, partial);
-          return true;
-        } catch (err) {
-          console.error(`Gagal memperbarui ${colName}/${docId}:`, err);
-          throw err;
-        }
+        const url = resolveSheetsUrl();
+        if (!url) return false;
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ action: "setPublicDoc", colName, docId, payload })
+        });
+        const json = await res.json();
+        return Boolean(json && json.ok);
       },
 
       async refreshAllPublicCollections() {
-        if (this.mode !== "cloud" || !this.db || !this.user) return null;
-        const names = ["students", "absensi", "tugas", "kuis"];
-        const result = {};
-        for (const colName of names) {
-          const colRef = collection(this.db, "artifacts", this.appId, "public", "data", colName);
-          const snap = await getDocs(colRef);
-          const docs = [];
-          snap.forEach(d => docs.push({ id: d.id, ...d.data() }));
-          result[colName] = docs;
-        }
-        return result;
+        const url = resolveSheetsUrl();
+        if (!url) return null;
+        const res = await fetch(url + "?action=all");
+        const json = await res.json();
+        return (json && json.ok && json.data) ? json.data : null;
       }
     };
-
-    window.dispatchEvent(new CustomEvent("cloud-bridge-ready"));
   </script>
 
   <!-- Logika Aplikasi Utama -->

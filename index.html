@@ -2182,6 +2182,9 @@
         async resetDevice(studentId) {
           return this.postAction("resetDevice", { studentId });
         },
+        async deleteStudent(studentId, nama) {
+          return this.postAction("deleteStudent", { studentId, nama });
+        },
         async setPublicDoc(colName, docId, payload) {
           const clean = sanitizeForCloud(payload);
           if (colName === "tugas" && clean.fileUrl && !clean._forceUploadFile) {
@@ -2472,7 +2475,7 @@
       lastSyncedAt = formatShortTimeNow();
 
       if (colName === "students") {
-        studentProfiles = mergeRecordLists("students", studentProfiles, docs);
+        studentProfiles = (isTeacherLoggedIn && cloudSyncMode === "sheets") ? docs : mergeRecordLists("students", studentProfiles, docs);
         // Jika guru mereset kunci perangkat dari jarak jauh, buka kunci otomatis di HP siswa
         if (lockedDeviceStudent && lockedDeviceStudent.docId) {
           const matched = studentProfiles.find(s => s.id === lockedDeviceStudent.docId);
@@ -2492,9 +2495,9 @@
           }
         }
       } else if (colName === "absensi") {
-        absensiRecords = mergeRecordLists("absensi", absensiRecords, docs);
+        absensiRecords = (isTeacherLoggedIn && cloudSyncMode === "sheets") ? docs : mergeRecordLists("absensi", absensiRecords, docs);
       } else if (colName === "tugas") {
-        const mergedTugas = mergeRecordLists("tugas", tugasRecords, docs);
+        const mergedTugas = (isTeacherLoggedIn && cloudSyncMode === "sheets") ? docs : mergeRecordLists("tugas", tugasRecords, docs);
         // Cek apakah ada nilai BARU dari guru untuk siswa yang sedang login
         if ((hasReceivedInitialTugasSnapshot || Object.keys(knownStudentGradesMap).length > 0) && isStudentLoggedIn && !isTeacherLoggedIn) {
           for (const rec of mergedTugas) {
@@ -5414,6 +5417,47 @@
       render();
     };
 
+    window.handleDeleteStudentClick = function(btn) {
+      const studentId = btn.getAttribute("data-student-id") || "";
+      const nama = btn.getAttribute("data-student-name") || "";
+      openModal(`
+        <div class="space-y-4 text-center">
+          <div class="w-12 h-12 mx-auto rounded-2xl bg-rose-100 dark:bg-rose-900/40 text-rose-600 dark:text-rose-300 flex items-center justify-center text-xl">🗑️</div>
+          <div class="space-y-1">
+            <h3 class="text-base font-extrabold text-slate-900 dark:text-white">Hapus Data Siswa?</h3>
+            <p class="text-xs text-slate-500 dark:text-slate-400">Seluruh data <strong>${escapeHtml(nama)}</strong> (akun, absensi, tugas proyek, dan nilai kuis) akan dihapus permanen dari Google Sheets dan dashboard.</p>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5 pt-1">
+            <button type="button" onclick="closeModal()" class="py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-white text-xs font-extrabold transition">Batal</button>
+            <button type="button" data-student-id="${escapeHtml(studentId)}" data-student-name="${escapeHtml(nama)}" onclick="confirmDeleteStudent(this)" class="py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-md transition">Ya, Hapus Permanen</button>
+          </div>
+        </div>
+      `);
+    };
+
+    window.confirmDeleteStudent = async function(btn) {
+      const studentId = btn.getAttribute("data-student-id") || "";
+      const nama = btn.getAttribute("data-student-name") || "";
+      closeModal();
+      try {
+        if (cloudBridge && cloudSyncMode === "sheets") {
+          showToast(`Menghapus data ${nama} dari Google Sheets...`, "info");
+          await cloudBridge.deleteStudent(studentId, nama);
+        }
+        const match = (r) => (studentId && (r.id === studentId || r.studentId === studentId)) || (nama && normalizeText(r.nama) === normalizeText(nama));
+        studentProfiles = studentProfiles.filter(r => !match(r));
+        absensiRecords = absensiRecords.filter(r => !match(r));
+        tugasRecords = tugasRecords.filter(r => !match(r));
+        kuisRecords = kuisRecords.filter(r => !match(r));
+        persistLocalRecords();
+        void saveAllToIndexedDB();
+        showToast(`Data siswa ${nama} berhasil dihapus.`, "success");
+        render();
+      } catch (err) {
+        showToast(err?.message || "Gagal menghapus data siswa.", "error");
+      }
+    };
+
     window.handleResetStudentDeviceClick = function(btn) {
       const id = btn.getAttribute("data-student-id") || "";
       const nama = btn.getAttribute("data-student-name") || "";
@@ -6241,6 +6285,7 @@
                               <div class="flex items-center justify-center gap-1">
                                 <button type="button" data-student-name="${escapeHtml(s.nama)}" onclick="handleOpenStudentDetailClick(this)" class="px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 text-[10px] font-extrabold" title="Lihat seluruh data siswa">Detail</button>
                                 <button type="button" data-student-id="${escapeHtml(s.id)}" data-student-name="${escapeHtml(s.nama)}" onclick="handleResetStudentDeviceClick(this)" class="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 text-[10px] font-extrabold" title="Buka kunci HP siswa ini">🔓</button>
+<button type="button" data-student-id="${escapeHtml(s.id)}" data-student-name="${escapeHtml(s.nama)}" onclick="handleDeleteStudentClick(this)" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-900/30 text-rose-700 dark:text-rose-300 text-[10px] font-extrabold" title="Hapus siswa beserta seluruh datanya">🗑️</button>
                               </div>
                             </td>
                           </tr>

@@ -519,6 +519,11 @@ function doPost(e) {
       return handleResetDevice(body);
     }
 
+    if (action === "deleteStudent") {
+      if (session.role !== "teacher") return jsonResponse({ ok: false, error: "Hanya guru yang dapat menghapus data siswa." });
+      return handleDeleteStudent(body);
+    }
+
     if (action === "upsert") {
       return handleGenericUpsert(session, body);
     }
@@ -785,6 +790,34 @@ function handleResetDevice(body) {
   sheet.getRange(rowIdx, 8).setValue("Bebas");
   sheet.getRange(rowIdx, 11, 1, 2).setValues([["", nowMs]]);
   return jsonResponse({ ok: true, deviceResetAtMs: nowMs });
+}
+
+function handleDeleteStudent(body) {
+  const studentId = String(body.studentId || "").trim();
+  const nama = String(body.nama || "").trim().toLowerCase();
+  if (!studentId && !nama) {
+    return jsonResponse({ ok: false, error: "ID atau nama siswa wajib diisi." });
+  }
+
+  let deletedCount = 0;
+  Object.keys(SHEET_MAP).forEach((key) => {
+    const sheetName = SHEET_MAP[key];
+    const sheet = getOrCreateSheet(sheetName, HEADERS_MAP[sheetName]);
+    const rows = sheet.getDataRange().getValues();
+    for (let i = rows.length - 1; i >= 1; i--) {
+      const rowId = String(rows[i][0] || "").trim();
+      const rowStudentId = String(rows[i][1] || "").trim();
+      const rowNama = String(key === "students" ? rows[i][2] : rows[i][3] || "").trim().toLowerCase();
+      const matchId = studentId && (key === "students" ? rowId === studentId : rowStudentId === studentId);
+      const matchNama = nama && rowNama === nama;
+      if (matchId || matchNama) {
+        sheet.deleteRow(i + 1);
+        deletedCount++;
+      }
+    }
+  });
+
+  return jsonResponse({ ok: true, deletedCount: deletedCount });
 }
 
 function handleGenericUpsert(session, body) {

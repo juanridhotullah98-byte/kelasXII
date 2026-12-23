@@ -1238,43 +1238,52 @@
       return false;
     }
 
+    let _realtimeRenderTimer = null;
     function safeRealtimeRender() {
       if (isUserEditingForm()) {
         pendingRealtimeRender = true;
         return;
       }
-      pendingRealtimeRender = false;
-      const active = document.activeElement;
-      const preserveSearchId = active && (active.id === "beranda-search-input" || active.id === "teacher-search-input")
-        ? active.id
-        : null;
-      let selStart = null;
-      let selEnd = null;
-      if (preserveSearchId) {
-        try {
-          selStart = active.selectionStart;
-          selEnd = active.selectionEnd;
-        } catch {
-          selStart = null;
-          selEnd = null;
+      if (_realtimeRenderTimer) clearTimeout(_realtimeRenderTimer);
+      _realtimeRenderTimer = setTimeout(() => {
+        _realtimeRenderTimer = null;
+        if (isUserEditingForm()) {
+          pendingRealtimeRender = true;
+          return;
         }
-      }
-
-      window.render();
-
-      if (preserveSearchId) {
-        const nextEl = document.getElementById(preserveSearchId);
-        if (nextEl) {
-          nextEl.focus();
+        pendingRealtimeRender = false;
+        const active = document.activeElement;
+        const preserveSearchId = active && (active.id === "beranda-search-input" || active.id === "teacher-search-input")
+          ? active.id
+          : null;
+        let selStart = null;
+        let selEnd = null;
+        if (preserveSearchId) {
           try {
-            if (selStart !== null && selEnd !== null) {
-              nextEl.setSelectionRange(selStart, selEnd);
-            }
+            selStart = active.selectionStart;
+            selEnd = active.selectionEnd;
           } catch {
-            // Abaikan bila input search tidak mendukung setSelectionRange
+            selStart = null;
+            selEnd = null;
           }
         }
-      }
+
+        window.render();
+
+        if (preserveSearchId) {
+          const nextEl = document.getElementById(preserveSearchId);
+          if (nextEl) {
+            nextEl.focus({ preventScroll: true });
+            try {
+              if (selStart !== null && selEnd !== null) {
+                nextEl.setSelectionRange(selStart, selEnd);
+              }
+            } catch {
+              // Abaikan bila input search tidak mendukung setSelectionRange
+            }
+          }
+        }
+      }, 120);
     }
 
     function showToast(message, type = "info") {
